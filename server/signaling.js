@@ -66,9 +66,10 @@ function createServer({ port = 8080, host = '0.0.0.0' } = {}) {
         room.pending.delete(id);
         const peers = [...room.members].map(([pid, p]) => ({ id: pid, name: p.name, state: p.state }));
         const state = { audio: true, video: true, screenStreamId: null };
-        room.members.set(id, { ws, name, state });
+        const token = crypto.randomBytes(12).toString('hex'); // lets this person rejoin after a dropped connection without being asked again
+        room.members.set(id, { ws, name, state, token });
         if (!room.hostId) room.hostId = id; // first person in is the host
-        send(ws, { type: 'joined', id, peers, hostId: room.hostId, open: room.open });
+        send(ws, { type: 'joined', id, token, peers, hostId: room.hostId, open: room.open });
         broadcast(room, { type: 'peer-joined', id, name, state }, id);
         announceRoom(room);
     };
@@ -86,6 +87,7 @@ function createServer({ port = 8080, host = '0.0.0.0' } = {}) {
                 return;
             }
             if (!msg || typeof msg.type !== 'string') return;
+            if (msg.type === 'ping') return send(ws, { type: 'pong' });
 
             if (msg.type === 'join') {
                 if (me) return;
@@ -97,12 +99,30 @@ function createServer({ port = 8080, host = '0.0.0.0' } = {}) {
                     return send(ws, { type: 'error', code: 'not-found', message: 'No meeting with that code is running. Check the code, or ask the host to start it.' });
                 }
                 if (!existing && rooms.size >= MAX_ROOMS) return send(ws, { type: 'error', code: 'busy', message: 'The server is busy. Try again in a few minutes.' });
-                const room = existing || { members: new Map(), pending: new Map(), hostId: null, open: false };
+                const room = existing || { members: new Map(), pending: new Map(), hostId: null, open: false, recent: new Map() };
+                // Returning after a dropped connection: the token proves who we were, so skip the knock and replace the stale entry.
+                const token = typeof msg.token === 'string' ? msg.token : '';
+                let returning = false;
+                if (token && existing) {
+                    for (const [oid, m] of [...room.members]) {
+                        if (m.token !== token) continue;
+                        room.members.delete(oid);
+                        broadcast(room, { type: 'peer-left', id: oid });
+                        try {
+                            m.ws.terminate();
+                        } catch {}
+                        if (room.hostId === oid) room.hostId = null;
+                        returning = true;
+                    }
+                    const until = room.recent?.get(token);
+                    if (until && until > Date.now()) returning = true;
+                    room.recent?.delete(token);
+                }
                 if (room.members.size >= MAX_ROOM_SIZE) return send(ws, { type: 'error', code: 'room-full', message: 'This meeting is full' });
                 rooms.set(code, room);
                 const id = crypto.randomBytes(6).toString('hex');
                 me = { code, id };
-                if (room.members.size === 0 || room.open) {
+                if (room.members.size === 0 || room.open || returning) {
                     admit(room, code, id, ws, name);
                 } else {
                     // Knock: wait for the host to let this person in.
@@ -174,7 +194,13 @@ function createServer({ port = 8080, host = '0.0.0.0' } = {}) {
             const room = rooms.get(me.code);
             if (!room) return;
             if (room.pending.delete(me.id)) return announceRoom(room);
+            const gone = room.members.get(me.id);
             if (!room.members.delete(me.id)) return;
+            if (gone?.token && room.recent) {
+                const now = Date.now();
+                for (const [t, until] of room.recent) if (until < now) room.recent.delete(t);
+                room.recent.set(gone.token, now + 120000); // may rejoin within 2 minutes without asking the host again
+            }
             broadcast(room, { type: 'peer-left', id: me.id });
             if (room.hostId === me.id) {
                 room.hostId = room.members.keys().next().value || null; // oldest remaining member inherits host

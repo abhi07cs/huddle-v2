@@ -115,3 +115,41 @@ test('joining a meeting that does not exist is refused (no accidental solo rooms
     assert.equal(err.code, 'not-found');
     assert.ok(!lone.log.some(m => m.type === 'joined'));
 });
+
+test('app-level ping gets a pong (keeps proxies from closing an idle connection)', async () => {
+    const c = client('ping-1', 'P', true);
+    await c.next('joined');
+    c.send({ type: 'ping' });
+    await c.next('pong');
+});
+
+test('a dropped guest can rejoin with its token without the host admitting again', async () => {
+    const host = client('rejoin-1', 'Host', true);
+    const hj = await host.next('joined');
+    const guest = client('rejoin-1', 'Guest');
+    await guest.next('waiting');
+    let reqs = await host.next('requests');
+    while (!reqs.list.length) reqs = await host.next('requests');
+    host.send({ type: 'admit', id: reqs.list[0].id });
+    const gj = await guest.next('joined');
+    assert.ok(gj.token);
+
+    guest.ws.terminate(); // connection drops
+    await host.next('peer-left');
+
+    // rejoin: same room, room stays "ask to join", but the token skips the knock
+    const back = new WebSocket(`ws://127.0.0.1:${server.port}`);
+    const msgs = [];
+    back.on('message', d => msgs.push(JSON.parse(d)));
+    await new Promise(r => back.on('open', r));
+    back.send(JSON.stringify({ type: 'join', room: 'rejoin-1', name: 'Guest', create: true, token: gj.token }));
+    await new Promise(r => setTimeout(r, 300));
+    assert.ok(msgs.some(m => m.type === 'joined'), 'rejoined without waiting');
+    assert.ok(!msgs.some(m => m.type === 'waiting'));
+    assert.equal(msgs.find(m => m.type === 'joined').hostId, hj.id);
+
+    // a stranger with a made-up token still has to knock
+    const stranger = client('rejoin-1', 'Eve');
+    await stranger.next('waiting');
+    back.close();
+});

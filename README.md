@@ -125,3 +125,7 @@ Huddle starts without a taskbar button (and without a Dock icon on macOS). To sh
 - Turning the camera off releases it (the camera light goes out); turning it on opens it again.
 - **Copy** puts the full meeting link on the clipboard. In the lobby you can join by pasting just the meeting code (e.g. `abc-defg-hij`) or the full link.
 - While someone is presenting, **Hide participants / Show participants** collapses the video strip on the right.
+
+## Staying connected
+
+The app sends a small keep-alive message every 15 s so hosting proxies (Render) don't close an idle connection. If the connection drops anyway, Huddle shows "Reconnecting…" and rejoins the same meeting by itself (no host approval needed within 2 minutes) instead of ending the call. Note: deploying a new server version on Render restarts the server, which interrupts any call in progress.

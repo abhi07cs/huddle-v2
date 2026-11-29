@@ -66,6 +66,8 @@ export class MeetingClient extends EventTarget {
         this.audioOn = camStream.getAudioTracks().some(t => t.enabled);
         this.videoOn = camStream.getVideoTracks().some(t => t.enabled);
         this.closed = false;
+        this.reconnecting = false;
+        this.token = null; // issued by the server; lets us rejoin after a dropped connection
         this.hostId = null;
         this.quality = 'auto'; // 'auto' | 'low' (low power: 360p, 15 fps, no speaking detection)
         this.open = false; // false = host must approve joiners
@@ -81,7 +83,7 @@ export class MeetingClient extends EventTarget {
         return new Promise((resolve, reject) => {
             let settled = false;
             const ws = (this.ws = new WebSocket(this.serverUrl));
-            ws.onopen = () => this._send({ type: 'join', room: this.room, name: this.name, create: this.create });
+            ws.onopen = () => this._send({ type: 'join', room: this.room, name: this.name, create: this.create || this.reconnecting, token: this.token });
             ws.onerror = () => {
                 if (!settled) {
                     settled = true;
@@ -89,16 +91,19 @@ export class MeetingClient extends EventTarget {
                 }
             };
             ws.onclose = () => {
+                if (this.ws !== ws) return; // an old, replaced connection
+                this._stopHeartbeat();
                 if (!settled) {
                     settled = true;
                     reject(new Error('Connection to the meeting server closed'));
                 } else if (!this.closed) {
-                    this._teardown();
-                    this._emit('closed', { reason: 'Lost connection to the meeting server' });
+                    this._reconnect(); // dropped mid-call: try to get back in instead of ending the call
                 }
             };
             ws.onmessage = async ev => {
+                this.lastMsgAt = Date.now();
                 const msg = JSON.parse(ev.data);
+                if (msg.type === 'pong') return (this.serverPongs = true); // this server answers heartbeats
                 if (msg.type === 'error' && !settled) {
                     settled = true;
                     this.closed = true;
@@ -115,17 +120,70 @@ export class MeetingClient extends EventTarget {
                 if (msg.type === 'joined' && !settled) {
                     settled = true;
                     this.id = msg.id;
+                    this.token = msg.token || this.token;
                     this.hostId = msg.hostId;
                     this.open = msg.open;
                     for (const p of msg.peers) this._addPeer(p).initiator = true;
                     // We are the newcomer: open a connection to everyone already here.
                     for (const p of this.peers.values()) this._ensurePc(p);
+                    this._startHeartbeat(ws);
                     this._emit('peers');
                     return resolve(msg);
                 }
                 this._onMessage(msg);
             };
         });
+    }
+
+    /** Keep-alive. Proxies (Render, Cloudflare) close WebSockets that look idle, and they don't count protocol-level
+     *  pings, so we send a tiny real message every 15 s. If the server goes quiet for 40 s the link is dead: reconnect. */
+    _startHeartbeat(ws) {
+        this._stopHeartbeat();
+        this.lastMsgAt = Date.now();
+        this._hb = setInterval(() => {
+            if (this.ws !== ws || ws.readyState !== 1) return;
+            if (this.serverPongs && Date.now() - this.lastMsgAt > 40000) return ws.close(); // dead link -> onclose -> reconnect
+            this._send({ type: 'ping' });
+        }, 15000);
+    }
+
+    _stopHeartbeat() {
+        clearInterval(this._hb);
+        this._hb = null;
+    }
+
+    /** Connection to the meeting server dropped during a call. Rejoin the same room with our token (no host approval needed). */
+    async _reconnect() {
+        if (this.reconnecting || this.closed) return;
+        this.reconnecting = true;
+        // The other side rebuilds its connection to us when we rejoin, so start fresh here too (screen share stays on).
+        for (const p of this.peers.values()) this._closePeer(p);
+        this.peers.clear();
+        this._emit('peers');
+        this._emit('reconnecting');
+        const t0 = Date.now();
+        for (let attempt = 0; !this.closed && Date.now() - t0 < 90000; attempt++) {
+            await new Promise(r => setTimeout(r, Math.min(1000 * 2 ** attempt, 5000)));
+            if (this.closed) break;
+            try {
+                const ws0 = this.ws;
+                const timer = setTimeout(() => this.ws !== ws0 && this.ws?.readyState === 0 && this.ws.close(), 15000); // don't hang on a server that is still starting up
+                await this.connect();
+                clearTimeout(timer);
+                this.reconnecting = false;
+                this._broadcastState();
+                this._emit('reconnected');
+                this._emit('system', { text: 'Reconnected' });
+                return;
+            } catch (e) {
+                if (e.code === 'denied' || e.code === 'room-full' || e.code === 'bad-room') break;
+            }
+        }
+        this.reconnecting = false;
+        if (!this.closed) {
+            this._teardown();
+            this._emit('closed', { reason: 'Lost connection to the meeting server' });
+        }
     }
 
     _send(msg) {
@@ -488,6 +546,7 @@ export class MeetingClient extends EventTarget {
 
     leave() {
         this.closed = true;
+        this._stopHeartbeat();
         this._teardown();
         this.ws?.close();
     }

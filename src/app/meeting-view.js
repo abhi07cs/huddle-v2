@@ -135,6 +135,20 @@ export class MeetingView extends LitElement {
                 height: 100%;
             }
         }
+        .reconnect-banner {
+            position: absolute;
+            top: 12px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 20;
+            padding: 8px 16px;
+            border-radius: 999px;
+            background: #b45309;
+            color: #fff;
+            font-size: 13px;
+            font-weight: 600;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+        }
         .hidden-pill {
             position: absolute;
             top: 16px;
@@ -684,6 +698,8 @@ export class MeetingView extends LitElement {
         };
         c.addEventListener('requests', this._onRequests);
         c.addEventListener('room', this._bump);
+        c.addEventListener('reconnecting', this._bump);
+        c.addEventListener('reconnected', this._bump);
         c.addEventListener('chat', this._onChat);
         c.addEventListener('system', this._onSystem);
         window.huddle?.getConfig().then(cfg => (this.hidden = !!cfg.hideFromCapture));
@@ -707,6 +723,8 @@ export class MeetingView extends LitElement {
         c.removeEventListener('chat', this._onChat);
         c.removeEventListener('requests', this._onRequests);
         c.removeEventListener('room', this._bump);
+        c.removeEventListener('reconnecting', this._bump);
+        c.removeEventListener('reconnected', this._bump);
         c.removeEventListener('system', this._onSystem);
         clearInterval(this._clock);
         window.removeEventListener('keydown', this._onKey);
@@ -1014,6 +1032,7 @@ export class MeetingView extends LitElement {
         const micOn = c.audioOn && c.camStream.getAudioTracks().length > 0;
         const camOn = c.videoOn && c.camStream.getVideoTracks().length > 0;
         return html`
+            ${this.client.reconnecting ? html`<div class="reconnect-banner">Connection lost. Reconnecting…</div>` : ''}
             ${this.hidden ? html`<div class="hidden-pill">${icon('eyeOff', 14)} Hidden from screen sharing</div>` : ''}
             ${sharing
                 ? html`<div class="present-banner">You're presenting to everyone <button @click=${() => c.stopScreenShare()}>Stop</button></div>`
