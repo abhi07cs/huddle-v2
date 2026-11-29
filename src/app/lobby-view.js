@@ -15,7 +15,9 @@ export class LobbyView extends LitElement {
         status: { type: String },
         mediaError: { type: String },
         micOn: { state: true },
-        camOn: { state: true },
+        camOn: { type: Boolean, attribute: false },
+        hasCam: { type: Boolean, attribute: false }, // a camera exists (even while it is switched off and released)
+        camDeviceId: { type: String },
         name: { state: true },
         code: { state: true },
         serverUrl: { state: true },
@@ -211,15 +213,20 @@ export class LobbyView extends LitElement {
     }
 
     _toggle(kind) {
-        if (kind === 'mic') this.micOn = !this.micOn;
-        else this.camOn = !this.camOn;
-        this._applyTracks();
+        if (kind === 'mic') {
+            this.micOn = !this.micOn;
+            this._applyTracks();
+        } else {
+            this.camOn = !this.camOn;
+            // the app stops the camera track when off (light goes out) and reopens it when on
+            this.dispatchEvent(new CustomEvent('cam', { detail: { on: this.camOn } }));
+        }
     }
 
     _join(code, create = false) {
         const invite = parseInvite(code);
         if (!invite) {
-            this.error = 'Enter a valid meeting code or invite link';
+            this.error = 'Enter a valid meeting code (like abc-defg-hij) or a meeting link';
             return;
         }
         const { room } = invite;
@@ -232,7 +239,8 @@ export class LobbyView extends LitElement {
     }
 
     _selected(kind) {
-        return this.stream?.[kind === 'audio' ? 'getAudioTracks' : 'getVideoTracks']()[0]?.getSettings().deviceId;
+        const id = this.stream?.[kind === 'audio' ? 'getAudioTracks' : 'getVideoTracks']()[0]?.getSettings().deviceId;
+        return id || (kind === 'video' ? this.camDeviceId : undefined);
     }
 
     _device(kind, deviceId) {
@@ -240,14 +248,14 @@ export class LobbyView extends LitElement {
     }
 
     render() {
-        const hasCam = !!this.stream?.getVideoTracks().length;
+        const hasCam = this.hasCam ?? !!this.stream?.getVideoTracks().length;
         const hasMic = !!this.stream?.getAudioTracks().length;
         const { mics, cams } = this.devices;
         return html`
             <div class="wrap">
                 <div>
                     <div class="preview">
-                        <video-tile .stream=${this.stream} .name=${this.name || 'You'} self .audioOn=${this.micOn} .videoOn=${this.camOn && hasCam}></video-tile>
+                        <video-tile .stream=${this.stream} .name=${this.name || 'You'} self .audioOn=${this.micOn} .videoOn=${this.camOn && hasCam && !!this.stream?.getVideoTracks().length}></video-tile>
                         <div class="toggles">
                             <button class="round ${this.micOn && hasMic ? '' : 'off'}" title="Microphone" @click=${() => this._toggle('mic')} ?disabled=${!hasMic}>
                                 ${icon(this.micOn && hasMic ? 'mic' : 'micOff')}
@@ -298,7 +306,7 @@ export class LobbyView extends LitElement {
                     ${this.error ? html`<p class="err">${this.error}</p>` : ''}
                     ${this.busy && this.status ? html`<p class="sub" style="margin:0 0 12px">${this.status}</p>` : ''}
                     <button class="btn primary" style="width:100%" ?disabled=${this.busy} @click=${() => this._join(newRoomCode(), true)}>New meeting</button>
-                    <div class="or">or paste an invite you received</div>
+                    <div class="or">or join with a meeting code or link</div>
                     <div class="row">
                         <input
                             .value=${this.code}
@@ -307,7 +315,7 @@ export class LobbyView extends LitElement {
                                 this.error = '';
                             }}
                             @keydown=${e => e.key === 'Enter' && this._join(this.code)}
-                            placeholder="Paste the full invite from the host"
+                            placeholder="Meeting code (abc-defg-hij) or link"
                         />
                         <button class="btn" ?disabled=${this.busy || !this.code.trim()} @click=${() => this._join(this.code)}>Join</button>
                     </div>

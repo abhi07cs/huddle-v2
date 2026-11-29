@@ -1,7 +1,7 @@
 {
     "name": "huddle",
     "productName": "Huddle",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "description": "Video meetings with audio, video, screen share and chat",
     "main": "src/index.js",
     "scripts": {

@@ -6,7 +6,7 @@ export const ACTIONS = [
     { id: 'share', label: 'Toggle Screen Share', desc: 'Start or stop presenting your screen', def: 'Ctrl+Shift+S' },
     { id: 'chat', label: 'Toggle Chat', desc: 'Show or hide the in-call chat', def: 'Ctrl+Shift+C' },
     { id: 'people', label: 'Toggle People', desc: 'Show or hide the participant list', def: 'Ctrl+Shift+P' },
-    { id: 'invite', label: 'Copy Invite', desc: 'Copy the meeting invite to the clipboard', def: 'Ctrl+Shift+L' },
+    { id: 'invite', label: 'Copy Meeting Link', desc: 'Copy the meeting link to the clipboard', def: 'Ctrl+Shift+L' },
     { id: 'lowpower', label: 'Toggle Low Power Mode', desc: 'Smaller picture, cooler laptop', def: 'Ctrl+Shift+B' },
     { id: 'fullscreen', label: 'Toggle Full Screen', desc: 'Enter or leave full screen', def: 'F11' },
     { id: 'shortcuts', label: 'Show Keyboard Shortcuts', desc: 'Open this list', def: 'Ctrl+/' },

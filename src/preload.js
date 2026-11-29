@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('huddle', {
     setConfig: patch => ipcRenderer.invoke('config:set', patch),
     // Screen share: list windows/screens, then tell main which one the next getDisplayMedia() should use.
     setHideFromCapture: on => ipcRenderer.invoke('window:set-protection', !!on),
+    copyText: text => ipcRenderer.invoke('clipboard:write', String(text)),
     moveWindow: dir => ipcRenderer.invoke('window:move', dir),
     toggleWindowVisibility: () => ipcRenderer.invoke('window:toggle-visibility'),
     setToggleHotkey: combo => ipcRenderer.invoke('window:set-toggle-hotkey', combo),

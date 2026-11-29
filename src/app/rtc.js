@@ -12,14 +12,11 @@ export const MEDIA_CONSTRAINTS = {
 };
 
 /** Ask for mic + camera, degrading gracefully (no camera? audio only. Neither? join as viewer). */
-export async function getLocalMedia({ audioDeviceId, videoDeviceId } = {}) {
+export async function getLocalMedia({ audioDeviceId, videoDeviceId, camera = true } = {}) {
     const audio = audioDeviceId ? { ...MEDIA_CONSTRAINTS.audio, deviceId: { exact: audioDeviceId } } : MEDIA_CONSTRAINTS.audio;
     const video = videoDeviceId ? { ...MEDIA_CONSTRAINTS.video, deviceId: { exact: videoDeviceId } } : MEDIA_CONSTRAINTS.video;
-    const attempts = [
-        { audio, video },
-        { audio, video: false },
-        { audio: false, video },
-    ];
+    // camera:false = camera is switched off, so never open it (keeps the camera light off and the device free for other apps).
+    const attempts = camera ? [{ audio, video }, { audio, video: false }, { audio: false, video }] : [{ audio, video: false }];
     let lastError;
     for (const c of attempts) {
         try {
@@ -52,7 +49,7 @@ function cameraProfile(participants, quality = 'auto') {
 }
 
 export class MeetingClient extends EventTarget {
-    constructor({ serverUrl, room, name, iceServers, camStream, create = false }) {
+    constructor({ serverUrl, room, name, iceServers, camStream, create = false, camDeviceId = null }) {
         super();
         this.create = create; // true only for "New meeting"
         this.serverUrl = serverUrl;
@@ -60,6 +57,8 @@ export class MeetingClient extends EventTarget {
         this.name = name;
         this.iceServers = iceServers?.length ? iceServers : DEFAULT_ICE;
         this.camStream = camStream; // our mic+camera stream (may be empty)
+        this.camDeviceId = camDeviceId || camStream.getVideoTracks()[0]?.getSettings().deviceId || null; // remembered so we can reopen the same camera
+        this._camOp = Promise.resolve(); // camera on/off requests run one at a time
         this.screenStream = null;
         this.screenSenders = new Map(); // peerId -> RTCRtpSender[]
         this.peers = new Map(); // id -> peer record
@@ -347,10 +346,47 @@ export class MeetingClient extends EventTarget {
         this._broadcastState();
     }
 
+    /** Turn the camera on or off. Off really releases the camera (its light goes out and other apps can use it);
+     *  on opens it again. Throws if the camera can't be opened. */
     setVideo(on) {
         this.videoOn = on;
-        this.camStream.getVideoTracks().forEach(t => (t.enabled = on));
-        this._broadcastState();
+        const run = this._camOp.then(() => (on ? this._openCamera() : this._closeCamera()));
+        this._camOp = run.catch(() => {});
+        return run
+            .catch(e => {
+                this.videoOn = false;
+                throw e;
+            })
+            .finally(() => {
+                this._broadcastState();
+                this._emit('local');
+            });
+    }
+
+    _closeCamera() {
+        for (const t of this.camStream.getVideoTracks()) {
+            this.camDeviceId = t.getSettings().deviceId || this.camDeviceId;
+            this.camStream.removeTrack(t);
+            t.stop(); // this is what releases the camera hardware
+        }
+        for (const p of this.peers.values()) p.videoTx?.sender.replaceTrack(null).catch(() => {});
+    }
+
+    async _openCamera() {
+        if (this.camStream.getVideoTracks().length) return; // already open
+        const id = this.camDeviceId;
+        const video = id ? { ...MEDIA_CONSTRAINTS.video, deviceId: { ideal: id } } : MEDIA_CONSTRAINTS.video;
+        const fresh = await navigator.mediaDevices.getUserMedia({ video });
+        const track = fresh.getVideoTracks()[0];
+        if (!this.videoOn || this.closed) {
+            track.stop(); // switched off again (or left) while the camera was starting
+            return;
+        }
+        this.camDeviceId = track.getSettings().deviceId || id;
+        this.camStream.addTrack(track);
+        if (this.quality === 'low') await track.applyConstraints({ width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 15 } }).catch(() => {});
+        await Promise.all([...this.peers.values()].map(p => p.videoTx?.sender.replaceTrack(track).catch(() => {})));
+        this._tuneSenders();
     }
 
     /** Low-power mode: smaller, slower camera picture so the laptop stays cool. */
@@ -368,9 +404,15 @@ export class MeetingClient extends EventTarget {
 
     /** Swap mic or camera while in the call. kind: 'audio' | 'video' */
     async switchDevice(kind, deviceId) {
+        if (kind === 'video' && !this.camStream.getVideoTracks().length) {
+            this.camDeviceId = deviceId; // camera is off: remember the choice, don't open the camera
+            this._emit('local');
+            return;
+        }
         const constraints = kind === 'audio' ? { audio: { ...MEDIA_CONSTRAINTS.audio, deviceId: { exact: deviceId } } } : { video: { ...MEDIA_CONSTRAINTS.video, deviceId: { exact: deviceId } } };
         const fresh = await navigator.mediaDevices.getUserMedia(constraints);
         const track = kind === 'audio' ? fresh.getAudioTracks()[0] : fresh.getVideoTracks()[0];
+        if (kind === 'video') this.camDeviceId = deviceId;
         track.enabled = kind === 'audio' ? this.audioOn : this.videoOn;
         const old = kind === 'audio' ? this.camStream.getAudioTracks() : this.camStream.getVideoTracks();
         old.forEach(t => {
@@ -472,7 +514,14 @@ export function newRoomCode() {
  *   "abc-defg-hij"                           (bare code: only works with the server already configured)
  *  The invite carries the meeting server's address, so the joiner needs no setup. */
 export function parseInvite(input) {
-    const s = String(input).trim();
+    let s = String(input ?? '').trim();
+    const url = s.match(/(?:https?|wss?):\/\/[^\s<>"')]+/i); // a link buried in pasted text ("Join: https://… thanks")
+    if (url) s = url[0].replace(/[.,;]+$/, '');
+    else {
+        s = s.replace(/^[\s"'`<([]+|[\s"'`>)\].,;]+$/g, ''); // stray quotes/brackets/punctuation around a pasted code
+        const spaced = s.match(/^([a-z0-9]{3})[\s-]+([a-z0-9]{4})[\s-]+([a-z0-9]{3})$/i); // "abc defg hij" or "abc-defg hij"
+        if (spaced) s = `${spaced[1]}-${spaced[2]}-${spaced[3]}`;
+    }
     const full = s.match(/^(https?|wss?):\/\/([^/\s]+)\/(?:r\/)?([a-z0-9-]{3,40})\/?(?:[?#].*)?$/i);
     if (full) {
         const secure = /^(https|wss)$/i.test(full[1]);
@@ -488,8 +537,8 @@ export function parseInvite(input) {
         const secure = !isIp && !local && !host.includes(':');
         return { room: short[2].toLowerCase(), serverUrl: `${secure ? 'wss' : 'ws'}://${host}` };
     }
-    const room = normalizeRoomCode(s);
-    return room && /^[a-z0-9-]{3,40}$/i.test(s) ? { room, serverUrl: null } : null;
+    // Bare meeting code: the app's own configured server is used, so the code alone is enough.
+    return /^[a-z0-9-]{3,40}$/i.test(s) ? { room: s.toLowerCase(), serverUrl: null } : null;
 }
 
 /** What to show/copy as the invite. If everyone's app already points at the same shared server (the one shipped in

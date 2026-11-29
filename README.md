@@ -119,3 +119,9 @@ screen sharing and room limits. Needs Playwright browsers (`npx playwright insta
 ## Taskbar
 
 Huddle starts without a taskbar button (and without a Dock icon on macOS). To show it again, set `"hideFromTaskbar": false` in `config.json` inside the app's user-data folder (Windows: `%APPDATA%\Huddle`) and restart.
+
+## Camera, links and screen share
+
+- Turning the camera off releases it (the camera light goes out); turning it on opens it again.
+- **Copy** puts the full meeting link on the clipboard. In the lobby you can join by pasting just the meeting code (e.g. `abc-defg-hij`) or the full link.
+- While someone is presenting, **Hide participants / Show participants** collapses the video strip on the right.

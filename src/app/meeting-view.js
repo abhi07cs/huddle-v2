@@ -1,6 +1,7 @@
 import { html, css, LitElement } from '../assets/lit-core-2.7.4.min.js';
 import { icon } from './icons.js';
-import { inviteText } from './rtc.js';
+import { inviteText, inviteLink } from './rtc.js';
+import { copyText } from './clipboard.js';
 import { ACTIONS, loadShortcuts, saveShortcuts, defaults, comboFromEvent, isAcceptable, runWindowAction } from './shortcuts.js';
 import './video-tile.js';
 
@@ -26,6 +27,7 @@ export class MeetingView extends LitElement {
         messages: { state: true },
         unread: { state: true },
         pinned: { state: true },
+        stripHidden: { state: true }, // collapse the participant strip while someone is presenting
         sources: { state: true }, // screen picker sources (Electron)
         showSettings: { state: true },
         devices: { state: true },
@@ -55,6 +57,7 @@ export class MeetingView extends LitElement {
             padding: 12px 12px 0;
         }
         .stage {
+            position: relative;
             flex: 1;
             min-width: 0;
             min-height: 0;
@@ -63,6 +66,33 @@ export class MeetingView extends LitElement {
         }
         .stage.spotlight {
             grid-template-columns: minmax(0, 1fr) 220px;
+        }
+        .stage.spotlight.nostrip {
+            grid-template-columns: minmax(0, 1fr);
+        }
+        .strip-toggle {
+            position: absolute;
+            bottom: 10px;
+            right: 240px; /* just left of the 220px participants strip (+10px gap +10px inset) */
+            z-index: 5;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 12px;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: var(--surface-3);
+            color: var(--text);
+            font: inherit;
+            font-size: 12px;
+            cursor: pointer;
+            opacity: 0.92;
+        }
+        .strip-toggle:hover {
+            opacity: 1;
+        }
+        .stage.nostrip .strip-toggle {
+            right: 10px;
         }
         .strip {
             display: flex;
@@ -85,6 +115,16 @@ export class MeetingView extends LitElement {
             .stage.spotlight {
                 grid-template-columns: 1fr;
                 grid-template-rows: minmax(0, 1fr) 110px;
+            }
+            .stage.spotlight.nostrip {
+                grid-template-rows: minmax(0, 1fr);
+            }
+            .strip-toggle {
+                right: 10px;
+                bottom: 120px; /* above the 110px strip */
+            }
+            .stage.nostrip .strip-toggle {
+                bottom: 10px;
             }
             .strip {
                 flex-direction: row;
@@ -610,6 +650,7 @@ export class MeetingView extends LitElement {
         this.unread = 0;
         this.panel = null;
         this.pinned = null;
+        this.stripHidden = false;
         this.sources = null;
         this.toasts = [];
         this.elapsed = 0;
@@ -754,8 +795,14 @@ export class MeetingView extends LitElement {
         this.client.setAudio(!this.client.audioOn);
         this.tick++;
     }
-    _toggleCam() {
-        this.client.setVideo(!this.client.videoOn);
+    async _toggleCam() {
+        const p = this.client.setVideo(!this.client.videoOn);
+        this.tick++;
+        try {
+            await p; // off = camera released; on = camera reopened
+        } catch (e) {
+            this._toast(`Couldn't turn the camera on (${e.name || 'error'}). Is another app using it?`);
+        }
         this.tick++;
     }
 
@@ -804,13 +851,15 @@ export class MeetingView extends LitElement {
     }
 
     async _copy() {
-        const link = inviteText(this.inviteServer || this.client.serverUrl, this.room, this.sharedServer);
-        try {
-            await navigator.clipboard.writeText(link);
+        // Copy the full meeting link (works in a browser and pastes into the app's Join box too).
+        const link = inviteLink(this.inviteServer || this.client.serverUrl, this.room);
+        if (await copyText(link)) {
             this.copied = true;
-            this._toast(this.shareable ? 'Invite copied. Send the whole thing to the people you want to talk to.' : 'Invite copied. It only works for people on the same Wi-Fi/network. For internet calls, deploy the server (see README).');
+            this._toast(this.shareable ? 'Meeting link copied. Send it to the people you want to talk to.' : 'Meeting link copied. It only works for people on the same Wi-Fi/network. For internet calls, deploy the server (see README).');
             setTimeout(() => (this.copied = false), 1800);
-        } catch {}
+        } else {
+            this._toast("Couldn't copy the link. Select the code at the top and copy it by hand.");
+        }
     }
 
     async _openSettings() {
@@ -881,9 +930,13 @@ export class MeetingView extends LitElement {
         const focus = all.find(t => t.id === this.pinned) || screens[0];
         if (focus) {
             const rest = all.filter(t => t !== focus);
-            return html`<div class="stage spotlight">
+            const hide = this.stripHidden;
+            return html`<div class="stage spotlight ${hide ? 'nostrip' : ''}">
                 ${this._tile(focus)}
-                <div class="strip">${rest.map(t => this._tile(t))}</div>
+                ${hide ? '' : html`<div class="strip">${rest.map(t => this._tile(t))}</div>`}
+                <button class="strip-toggle" title=${hide ? 'Show participant videos' : 'Hide participant videos'} @click=${() => (this.stripHidden = !hide)}>
+                    ${hide ? `Show participants (${rest.length})` : 'Hide participants'}
+                </button>
             </div>`;
         }
         const n = cams.length;
@@ -982,7 +1035,7 @@ export class MeetingView extends LitElement {
                 <div class="info">
                     <span>${fmt(this.elapsed)}</span><span class="sep">|</span><span class="code" title="Meeting invite">${inviteText(this.inviteServer || this.client.serverUrl, this.room, this.sharedServer)}</span>
                     ${this.tunnel === 'pending' ? html`<span class="code">· setting up internet access…</span>` : ''}
-                    <button class="icon-btn" title="Copy invite" @click=${this._copy}>${icon(this.copied ? 'check' : 'copy', 18)}</button>
+                    <button class="icon-btn" title="Copy meeting link" @click=${this._copy}>${icon(this.copied ? 'check' : 'copy', 18)}</button>
                 </div>
                 <div class="controls">
                     <button class="cbtn ${micOn ? '' : 'off'}" title="Microphone (Ctrl+D)" @click=${this._toggleMic}>${icon(micOn ? 'mic' : 'micOff')}</button>
@@ -1066,7 +1119,7 @@ export class MeetingView extends LitElement {
                           </select>
                           <label>Camera</label>
                           <select @change=${e => this._switch('video', e.target.value)}>
-                              ${this.devices.cams.map(d => html`<option value=${d.deviceId} ?selected=${d.deviceId === c.camStream.getVideoTracks()[0]?.getSettings().deviceId}>${d.label || 'Camera'}</option>`)}
+                              ${this.devices.cams.map(d => html`<option value=${d.deviceId} ?selected=${d.deviceId === (c.camStream.getVideoTracks()[0]?.getSettings().deviceId || c.camDeviceId)}>${d.label || 'Camera'}</option>`)}
                           </select>
                       </div>
                   </div>`

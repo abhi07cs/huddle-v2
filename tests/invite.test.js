@@ -11,6 +11,9 @@ test('invite parsing', async () => {
     assert.deepEqual(parseInvite('meet.example.com/erz-tfcs-meq'), { room: 'erz-tfcs-meq', serverUrl: 'wss://meet.example.com' });
     assert.deepEqual(parseInvite('localhost:8080/erz-tfcs-meq'), { room: 'erz-tfcs-meq', serverUrl: 'ws://localhost:8080' });
     assert.deepEqual(parseInvite('happy-panda-demo-77.trycloudflare.com/abc-defg-hij'), { room: 'abc-defg-hij', serverUrl: 'wss://happy-panda-demo-77.trycloudflare.com' });
+    // a bare code is enough, even when pasted with spaces, capitals, quotes or punctuation
+    for (const t of ['abc-defg-hij', '  ABC-DEFG-HIJ ', 'abc defg hij', '"abc-defg-hij"', 'abc-defg-hij.']) assert.deepEqual(parseInvite(t), { room: 'abc-defg-hij', serverUrl: null }, t);
+    assert.deepEqual(parseInvite('Join: https://meet.example.com/r/abc-defg-hij thanks'), { room: 'abc-defg-hij', serverUrl: 'wss://meet.example.com' });
     assert.equal(parseInvite('!!'), null);
     assert.equal(parseInvite('hello world'), null);
     assert.equal(inviteLink('wss://meet.example.com', 'abc-defg-hij'), 'https://meet.example.com/r/abc-defg-hij');

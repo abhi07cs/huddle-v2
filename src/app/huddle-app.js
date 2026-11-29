@@ -1,5 +1,5 @@
 import { html, css, LitElement } from '../assets/lit-core-2.7.4.min.js';
-import { MeetingClient, getLocalMedia, isPrivateHost, inviteText, wakeServer } from './rtc.js';
+import { MeetingClient, MEDIA_CONSTRAINTS, getLocalMedia, isPrivateHost, inviteText, wakeServer } from './rtc.js';
 import './lobby-view.js';
 import './meeting-view.js';
 import { ACTIONS, loadShortcuts, comboFromEvent, runWindowAction, syncWindowHotkey } from './shortcuts.js';
@@ -63,11 +63,13 @@ export class HuddleApp extends LitElement {
 
     async _acquire(ids) {
         this.stream?.getTracks().forEach(t => t.stop());
-        const { stream, error } = await getLocalMedia(ids);
+        const camera = this.camOn !== false; // camera switched off in the lobby: don't open it at all
+        const { stream, error } = await getLocalMedia({ ...ids, camera });
         this.stream = stream;
+        if (camera) this.hasCamera = stream.getVideoTracks().length > 0;
         this.mediaError = error
             ? `Couldn't access your camera or microphone (${error.name}). You can still join and watch or chat.`
-            : !stream.getVideoTracks().length
+            : camera && !stream.getVideoTracks().length
               ? 'No camera found. You will join with audio only.'
               : '';
     }
@@ -95,7 +97,7 @@ export class HuddleApp extends LitElement {
             return;
         }
         const make = url => {
-            const c = new MeetingClient({ serverUrl: url, room, name, iceServers, camStream: this.stream, create });
+            const c = new MeetingClient({ serverUrl: url, room, name, iceServers, camStream: this.stream, create, camDeviceId: this.camDeviceId });
             c.addEventListener('waiting', () => (this.waiting = true));
             this._connecting = c;
             return c;
@@ -169,6 +171,7 @@ export class HuddleApp extends LitElement {
     async _toLobby(error = '') {
         this.session?.client.leave();
         this.session = null;
+        this.camOn = true; // the lobby always starts with the camera on
         this.view = 'lobby';
         this.error = error;
         document.title = 'Huddle';
@@ -178,10 +181,42 @@ export class HuddleApp extends LitElement {
     async _onDevice(e) {
         const { kind, deviceId } = e.detail;
         const cur = this.stream;
+        if (kind === 'video') this.camDeviceId = deviceId;
         await (this._mediaReady = this._acquire({
             audioDeviceId: kind === 'audio' ? deviceId : cur.getAudioTracks()[0]?.getSettings().deviceId,
-            videoDeviceId: kind === 'video' ? deviceId : cur.getVideoTracks()[0]?.getSettings().deviceId,
+            videoDeviceId: kind === 'video' ? deviceId : cur.getVideoTracks()[0]?.getSettings().deviceId || this.camDeviceId,
         }));
+    }
+
+    /** Lobby camera button: off really stops the camera track (light goes out); on opens it again. */
+    async _onCam(e) {
+        const on = e.detail.on;
+        this.camOn = on;
+        await this._mediaReady;
+        const run = async () => {
+            const s = this.stream;
+            if (!on) {
+                for (const t of s.getVideoTracks()) {
+                    this.camDeviceId = t.getSettings().deviceId || this.camDeviceId;
+                    s.removeTrack(t);
+                    t.stop();
+                }
+            } else if (!s.getVideoTracks().length) {
+                const id = this.camDeviceId;
+                const video = id ? { ...MEDIA_CONSTRAINTS.video, deviceId: { ideal: id } } : MEDIA_CONSTRAINTS.video;
+                try {
+                    const fresh = await navigator.mediaDevices.getUserMedia({ video });
+                    const track = fresh.getVideoTracks()[0];
+                    if (!this.camOn) track.stop();
+                    else (s.addTrack(track), (this.camDeviceId = track.getSettings().deviceId || id));
+                } catch (err) {
+                    this.camOn = false;
+                    this.mediaError = `Couldn't turn the camera on (${err.name}).`;
+                }
+            }
+            this.stream = new MediaStream(s.getTracks()); // new object so the lobby re-renders; same tracks
+        };
+        await (this._mediaReady = run());
     }
 
     render() {
@@ -199,6 +234,10 @@ export class HuddleApp extends LitElement {
                   .mediaError=${this.mediaError}
                   @join=${this._onJoin}
                   @device=${this._onDevice}
+                  @cam=${this._onCam}
+                  .hasCam=${this.hasCamera}
+                  .camOn=${this.camOn !== false}
+                  .camDeviceId=${this.camDeviceId}
               ></lobby-view>`;
     }
 }

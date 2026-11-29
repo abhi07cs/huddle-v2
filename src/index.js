@@ -1,6 +1,6 @@
 if (require('electron-squirrel-startup')) process.exit(0);
 
-const { app, BrowserWindow, Menu, ipcMain, desktopCapturer, session, shell, systemPreferences, screen, globalShortcut } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, desktopCapturer, session, shell, systemPreferences, screen, globalShortcut, clipboard } = require('electron');
 const path = require('path');
 const os = require('os');
 const { createServer } = require('../server/signaling');
@@ -162,6 +162,11 @@ function setupIpc() {
         if (!mainWindow) return false;
         mainWindow.setFullScreen(!mainWindow.isFullScreen());
         return mainWindow.isFullScreen();
+    });
+
+    ipcMain.handle('clipboard:write', (e, text) => {
+        clipboard.writeText(String(text));
+        return true;
     });
 
     // Nudge the window with Ctrl+Arrows. Stays inside the screen it is on.
