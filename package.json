@@ -1,0 +1,35 @@
+{
+    "name": "huddle",
+    "productName": "Huddle",
+    "version": "0.2.0",
+    "description": "Video meetings with audio, video, screen share and chat",
+    "main": "src/index.js",
+    "scripts": {
+        "start": "electron-forge start",
+        "server": "node server/signaling.js",
+        "package": "electron-forge package",
+        "make": "electron-forge make",
+        "test": "node --test \"tests/*.test.js\"",
+        "set-server": "node tools/set-server.js"
+    },
+    "license": "GPL-3.0",
+    "dependencies": {
+        "electron-squirrel-startup": "^1.0.1",
+        "ws": "^8.23.1"
+    },
+    "devDependencies": {
+        "@electron-forge/cli": "^7.8.1",
+        "@electron-forge/maker-deb": "^7.8.1",
+        "@electron-forge/maker-dmg": "^7.8.1",
+        "@electron-forge/maker-squirrel": "^7.8.1",
+        "@electron-forge/maker-zip": "^7.8.1",
+        "@electron-forge/plugin-auto-unpack-natives": "^7.8.1",
+        "@reforged/maker-appimage": "^5.0.0",
+        "electron": "^30.5.1",
+        "playwright": "^1.48.0"
+    },
+    "author": {
+        "name": "Huddle",
+        "email": "huddle@example.com"
+    }
+}

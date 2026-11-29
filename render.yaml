@@ -1,0 +1,7 @@
+# One-click free hosting: render.com -> New -> Blueprint -> point at this repo.
+services:
+  - type: web
+    name: huddle
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
